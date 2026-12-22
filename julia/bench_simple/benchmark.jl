@@ -460,57 +460,72 @@ macro benchmarkable(name, setup, core, teardown)
     #   function might do), and within the inner function it can only eliminate
     #   code that's unrelated to the return value (since it doesn't know what
     #   the caller might do).
-    quote
-        function $(esc(name))(
-                s::Samples,
-                n_samples::Integer,
-                evaluations::Integer,
-            )
-            GC.gc()
-            $(benchfn)(s, n_samples, evaluations, $(map(esc, userargs)...))
+    #
+    # `benchfn` and `inner` must be global functions. They used to be defined
+    # with hygienic (renamed) names in the expansion, which the old lowering
+    # made globals. JuliaLowering (Julia 1.14+) makes them locals of the
+    # top-level block instead, and a function that refers to one defined later
+    # in it captures it in a `Core.Box`: a dynamic call on every evaluation.
+    # So they are built here as plain expressions with gensym'd names and
+    # defined with `Core.eval` in the calling module, at global scope, where
+    # macro hygiene doesn't apply. Their local variables are gensym'd too, so
+    # they can't clash with names in `setup`/`teardown`; Benchmarks' own
+    # functions and types are interpolated as objects.
+    s, n_samples, evaluations = gensym("s"), gensym("n_samples"), gensym("evaluations")
+    stats, time_before, elapsed_time, diff = gensym("stats"), gensym("time_before"),
+        gensym("elapsed_time"), gensym("diff")
+    defs = quote
+        function $innerfn($(args...))
+            $(Expr(:meta, :noinline))
+            $f($(posargs...), $(kws...))
         end
-        function $(benchfn)(
-                s::Samples,
-                n_samples::Integer,
-                evaluations::Integer,
-                $(args...)
-            )
+        function $benchfn($s::$Samples, $n_samples::Integer, $evaluations::Integer,
+                          $(args...))
             # Execute the setup expression exactly once
-            $(esc(setup))
+            $setup
 
             # Generate n_samples by evaluating the core
-            for _ in 1:n_samples
+            for _ in 1:$n_samples
                 # Store pre-evaluation state information
-                stats = Base.gc_num()
-                time_before = time_ns()
+                $stats = $(Base.gc_num)()
+                $time_before = $(Base.time_ns)()
 
                 # Evaluate the core expression n_evals times.
-                for _ in 1:evaluations
-                    out = $(esc(innerfn))($(args...))
+                for _ in 1:$evaluations
+                    $innerfn($(args...))
                 end
 
                 # get time before comparing GC info
-                elapsed_time = time_ns() - time_before
+                $elapsed_time = $(Base.time_ns)() - $time_before
 
                 # Compare post-evaluation state with pre-evaluation state.
-                diff = Base.GC_Diff(Base.gc_num(), stats)
-                bytes = diff.allocd
-                allocs = diff.malloc + diff.realloc + diff.poolalloc + diff.bigalloc
-                gc_time = diff.total_time
+                $diff = $(Base.GC_Diff)($(Base.gc_num)(), $stats)
 
                 # Append data for this sample to the Samples objects.
-                push!(s, evaluations, elapsed_time, gc_time, bytes, allocs)
+                $(push!)($s, $evaluations, $elapsed_time, $diff.total_time, $diff.allocd,
+                         $diff.malloc + $diff.realloc + $diff.poolalloc + $diff.bigalloc)
             end
 
             # Execute the teardown expression exactly once
-            $(esc(teardown))
+            $teardown
 
             # The caller receives all data via the mutated Results object.
             return
         end
-        $(esc(:(@noinline function $innerfn($(args...))
-            $f($(posargs...), $(kws...))
-        end)))
+    end
+    quote
+        $(Core.eval)($__module__, $(QuoteNode(defs)))
+        function $(esc(name))(
+                s::$Samples,
+                n_samples::Integer,
+                evaluations::Integer,
+            )
+            $(GC.gc)()
+            # No `invokelatest` needed: a top-level block runs statement by
+            # statement in the latest world, so `benchfn` is visible here.
+            $(GlobalRef(__module__, benchfn))(s, n_samples, evaluations,
+                                              $(map(esc, userargs)...))
+        end
 
         # "return" the outermost entry point as the final expression
         $(esc(name))
@@ -599,7 +614,8 @@ function execute(
     f!(s, 1, 1)
 
     # Determine the elapsed time for the very first call to f!.
-    biased_time_ns = s.elapsed_times[1]
+    # (at least 1 ns: a fast call can finish within one tick of a coarse clock)
+    biased_time_ns = max(s.elapsed_times[1], 1.0)
 
     # We stop benchmarking f! if we've already exhausted our time budget.
     time_used = time() - start_time

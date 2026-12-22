@@ -1,12 +1,14 @@
-# julia -O3 run_qos.jl super|perf
+# julia -O3 run_qos.jl user-interactive|utility|background
 #
-# Runs benchmark.jl with the main thread's QoS set so that macOS schedules it on
+# Runs benchmark.jl with the main thread's QoS set, so that macOS schedules it on
 # one core type of an Apple Silicon Mac (see run_macos.sh). Prints the Julia
-# version and the clock (measured with a dependent `add` chain, 1 cycle per add)
-# before and after the benchmark to stderr, to check where it ran.
+# version, the CPU number the thread is on and the clock (measured with a
+# dependent `add` chain, 1 cycle per add) before and after the benchmark to
+# stderr, to check where it ran.
 
-const QOS = Dict("super" => 0x21,  # QOS_CLASS_USER_INTERACTIVE: P-cores ("Super" on M5)
-                 "perf" => 0x09)   # QOS_CLASS_BACKGROUND: E-cores ("Performance" on M5)
+const QOS = Dict("user-interactive" => 0x21,  # QOS_CLASS_USER_INTERACTIVE
+                 "utility" => 0x11,           # QOS_CLASS_UTILITY
+                 "background" => 0x09)        # QOS_CLASS_BACKGROUND
 
 # n * 100 dependent adds in inline asm
 addchain(n::Int) = Base.llvmcall("""
@@ -26,7 +28,18 @@ function ghz()
     return 1e7 / best
 end
 
-length(ARGS) == 1 && haskey(QOS, ARGS[1]) || error("usage: julia run_qos.jl super|perf")
+# CPU the calling thread is on (macOS 11+)
+function cpunum()
+    Sys.isapple() || return -1
+    r = Ref{Csize_t}(0)
+    ccall(:pthread_cpu_number_np, Cint, (Ref{Csize_t},), r) == 0 || return -1
+    return Int(r[])
+end
+
+status() = string("cpu ", cpunum(), ", clock ", round(ghz(), digits=2), " GHz")
+
+length(ARGS) == 1 && haskey(QOS, ARGS[1]) ||
+    error("usage: julia run_qos.jl user-interactive|utility|background")
 qos = QOS[ARGS[1]]
 if Sys.isapple()
     r = ccall(:pthread_set_qos_class_self_np, Cint, (Cuint, Cint), qos, 0)
@@ -38,7 +51,7 @@ end
 # is placed again on wakeup, then run long enough for the clock to ramp up.
 sleep(0.2)
 foreach(_ -> ghz(), 1:20)
-println(stderr, "# Julia ", VERSION, " (", Sys.CPU_NAME, "), ", ARGS[1], " (QoS ", repr(qos),
-        "), clock before: ", round(ghz(), digits=2), " GHz")
+println(stderr, "# Julia ", VERSION, " (", Sys.CPU_NAME, "), QoS ", ARGS[1], " (", repr(qos),
+        "); before: ", status())
 include(joinpath(@__DIR__, "benchmark.jl"))
-println(stderr, "# clock after: ", round(ghz(), digits=2), " GHz")
+println(stderr, "# after: ", status())

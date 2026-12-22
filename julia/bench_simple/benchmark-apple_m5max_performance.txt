@@ -1,0 +1,30 @@
+sin(1.0)
+     Time per evaluation: 13.33 ns [13.09 ns, 13.58 ns]
+sin(1.0f0)
+     Time per evaluation: 11.61 ns [11.41 ns, 11.82 ns]
+sin(1)
+     Time per evaluation: 13.32 ns [13.12 ns, 13.52 ns]
+sum1(ary32_small)
+     Time per evaluation: 102.36 ns [100.72 ns, 104.00 ns]
+sum1(ary64_small)
+     Time per evaluation: 226.38 ns [222.93 ns, 229.83 ns]
+prod1(ary32_small)
+     Time per evaluation: 105.12 ns [103.25 ns, 106.99 ns]
+prod1(ary64_small)
+     Time per evaluation: 260.81 ns [256.02 ns, 265.59 ns]
+scale1(ary32_small2, ary32_small, 2.0f0)
+     Time per evaluation: 132.74 ns [130.88 ns, 134.59 ns]
+scale1(ary64_small2, ary64_small, 2.0)
+     Time per evaluation: 280.32 ns [274.10 ns, 286.53 ns]
+sum1(ary32_big)
+     Time per evaluation: 922.14 μs [831.86 μs, 1.01 ms]
+sum1(ary64_big)
+     Time per evaluation: 2.00 ms [1.95 ms, 2.06 ms]
+prod1(ary32_big)
+     Time per evaluation: 1.14 ms [1.05 ms, 1.22 ms]
+prod1(ary64_big)
+     Time per evaluation: 2.18 ms [1.98 ms, 2.39 ms]
+scale1(ary32_big2, ary32_big, 2.0f0)
+     Time per evaluation: 1.65 ms [1.57 ms, 1.72 ms]
+scale1(ary64_big2, ary64_big, 2.0)
+     Time per evaluation: 3.31 ms [3.19 ms, 3.44 ms]
